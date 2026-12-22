@@ -15,3 +15,7 @@ tests/bin/
 # Editor temporary files
 *.swp
 *~
+
+# Local QEMU evidence stays outside source commits
+/results/*
+!/results/.gitkeep
