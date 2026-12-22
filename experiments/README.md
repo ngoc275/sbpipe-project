@@ -1,7 +1,35 @@
-# Kiểm chứng B01 trong QEMU ldd-arm64
+# D01. Reader giữ mutex khi chờ dữ liệu
 
-Chạy bash scripts/run_tests.sh fault rồi bash scripts/run_tests.sh normal từ gốc project. Cả hai chế độ dùng cùng chương trình kiểm thử và capacity=128. Không nạp module trước. Cần lệnh patch từ gói patch. Nhánh fault chỉ áp dụng bản vá lên bản sao dưới results/fault-*/experiment. Driver chính giữ nguyên.
+Em dùng cùng một bài B01 để kiểm tra hai trường hợp. Lúc bắt đầu, bộ đệm rỗng và vẫn có file mở để ghi. Reader chờ đọc 1 byte, sau đó writer ghi ký tự A.
 
-B01 mở sẵn reader và writer, đợi reader ngủ trên FIFO rỗng rồi ghi A. Trong sb_read của bản thử nghiệm, reader giữ mutex khi đợi. Writer không thể lấy mutex để thêm dữ liệu. Giới hạn 3 * HZ cho phép reader nhả mutex rồi trả -ETIMEDOUT khi điều kiện vẫn sai. Chỉ khi blocking.log ghi RUN B01 và read trả -1 với worker_errno=110 trên Ubuntu ARM64, kèm FAIL thì mới có bằng chứng đúng lỗi dự kiến. Script dừng ở test lỗi. Lỗi build, thiếu file hoặc timeout của shell không thay thế bằng chứng này.
+Chạy lần lượt từ thư mục gốc trong máy ảo. Không nạp module bằng tay.
 
-Bản sửa nhả mutex trước wait_event_interruptible, khi thức dậy lấy lại mutex rồi kiểm tra lại điều kiện. Đối chiếu PASS B01 và toàn bộ kết quả của lần chạy normal, kiểm tra cả hai new.log và giữ nguyên before.log, after.log. Không coi đây là phép đo tốc độ hay bằng chứng cho mọi interleaving.
+```bash
+bash scripts/run_tests.sh normal
+bash scripts/run_tests.sh fault
+```
+
+| Chế độ | Kết quả B01 trên máy của em | Mã thoát |
+|---|---|---|
+| normal | Reader nhận đúng A | 0 |
+| fault | Reader trả −1, worker_errno=110 (ETIMEDOUT) | 1 |
+
+## Nguyên nhân
+
+Ở [driver gốc](../driver/sbpipe.c), reader nhả mutex trước khi ngủ. Writer lấy được mutex, ghi A rồi đánh thức reader. Khi thức dậy, reader lấy lại mutex và kiểm tra xem còn dữ liệu hay không.
+
+Ở chế độ `fault`, script chép driver vào thư mục `experiment` của lần chạy rồi áp dụng [bản vá](wait-locked.patch) lên bản sao. Reader vẫn giữ mutex khi ngủ nên writer không ghi được A. Sau khoảng 3 giây, reader hết thời gian chờ, nhả mutex và trả lỗi. Giới hạn này giúp kết thúc thí nghiệm.
+
+Bài smoke vẫn đạt vì mở thiết bị với `O_NONBLOCK` nên không đi vào đoạn chờ có lỗi.
+
+## Kiểm tra log
+
+Trong `blocking.log` của lần chạy `fault-vWtVCaXK`, em thu được các dòng sau.
+
+```text
+RUN B01 read wakes on write
+I/O result=-1 expected=1 worker_errno=110 (Connection timed out)
+FAIL line 75: result == expected errno=0
+```
+
+Mã 110 thuộc luồng đọc. Dòng 75 là nơi chương trình so sánh kết quả. Cần kiểm tra cả ba dòng trên và xem `new.log` để loại trừ lỗi kernel. Nếu script dừng vì lỗi biên dịch hoặc hết thời gian chạy ở lệnh `timeout`, kết quả đó chưa chứng minh được lỗi giữ mutex.

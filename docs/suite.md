@@ -1,45 +1,91 @@
-# Kiểm thử mở rộng trên ldd-arm64
+# Kiểm thử sbpipe
 
-Chạy bash scripts/run_tests.sh trong thư mục project trên Guest khi sbpipe chưa được nạp. Script build lại, nạp capacity=128, chạy lần lượt và dừng khi có lỗi. Mã 0 yêu cầu các phép thử đều đạt, gỡ thành công và không phát hiện lỗi kernel theo các mẫu đã kiểm tra. Xem lại toàn bộ before.log và after.log. Nếu log vòng lại thì lần đo không hợp lệ.
+Chạy `bash scripts/run_tests.sh normal` từ thư mục gốc trong máy ảo. Script dừng khi một phép kiểm tra thất bại. Trong báo cáo, em tính 27 ca cho bản chuẩn, kể cả K01 và chỉ tính L02 một lần. D01 là thí nghiệm riêng.
 
-| Mã | Yêu cầu | Điều kiện và thao tác | Điều kiện đạt |
-|---|---|---|---|
-| B01 | F02 | Rỗng, còn writer, reader ngủ rồi ghi A | Reader trả đúng A |
-| B02 | F08 | Reader chờ như B01, gửi SIGUSR1 | EINTR |
-| B03 | F10 | Rỗng, poll chờ POLLIN, ghi P | Có POLLIN và đọc đúng P |
-| B04 | F08 | Đầy, writer ngủ, gửi SIGUSR1 | EINTR |
-| B05 | F05 F06 | Đầy, ghi 64, giải phóng 63 rồi thêm 1 | Chỉ hoàn thành sau byte thứ 64 |
-| B06 | F10 | Đầy, poll chờ POLLOUT, đọc 1 | Có POLLOUT và FIFO còn đúng |
-| B07 | F09 | FIFO chứa abcdef, ghi và đọc qua ranh giới trang PROT_NONE | Cả hai EFAULT, còn nguyên abcdef |
-| B08 | F03 | Rỗng, hai writer, đóng từng writer | EOF sau khi đóng writer cuối |
-| ST01 | F06 C01 | FIFO trống, 4 writer và 4 reader, chạy 60 giây và đọc đến EOF | Mọi luồng có dữ liệu, mỗi ID nhận đúng một lần, nội dung đúng, tổng bằng nhau |
+## Nạp và gỡ module
 
-Mỗi record 64 byte gồm magic, ID writer, sequence và 48 byte tính từ ID và sequence. Bitmap theo writer kiểm tra trùng và thiếu. Stress chỉ dùng các lần ghi và đọc 64 byte với capacity chia hết cho 64. Bảo vệ bitmap riêng sau read, không khóa các thao tác I/O. Chế độ PIPE_SELFTEST chỉ kiểm tra bộ đếm bằng pipe Linux. Không dùng kết quả đó làm bằng chứng của driver.
+Các ca này nằm trong [run_tests.sh](../scripts/run_tests.sh) và [edge.c](../tests/edge.c). Mỗi lần nạp thành công, script kiểm tra hai thiết bị, số major, minor và dung lượng.
 
-## Bổ sung v0.4
+| Mã | Cách thử | Điều kiện đạt |
+|---|---|---|
+| L03 | Nạp mặc định. Ghi đầy từng thiết bị, thử ghi thêm 1 byte ở chế độ không chặn rồi đọc lại. | Ghi đủ 4096 byte, ghi thêm báo EAGAIN, dữ liệu đọc đúng mẫu. |
+| L01 | Giữ file trên sbpipe0 đang mở rồi gọi rmmod. | Báo in use và module vẫn còn. |
+| L02 | Đóng file, gỡ module và đợi udev xử lý. | Không còn module, class, hai thiết bị và đăng ký trong /proc/devices. |
+| L04 | Lặp lại cách thử L03 với capacity=64. | Đầy ở 64 byte, ghi thêm báo EAGAIN và đọc đúng mẫu. |
+| L05 | Lặp lại cách thử L03 với capacity=127. | Đầy ở 127 byte, ghi thêm báo EAGAIN và đọc đúng mẫu. |
+| L06 | Khi chưa nạp module, thử capacity=63. | Báo tham số không hợp lệ, không còn tài nguyên của sbpipe. |
 
-F01–F11 đánh số theo thứ tự 11 dòng hành vi trong đề. C01 là bảo toàn dữ liệu, C02 là quy tắc khóa và C03 là kiểm tra log kernel. S02–S04 là các mục 2–4 phần cấu trúc trong đề.
+Em chọn dung lượng tối thiểu 64 byte để khi bộ đệm rỗng, một lần ghi 64 byte luôn có thể thực hiện trọn vẹn.
 
-| Mã | Yêu cầu | Điều kiện và thao tác | Điều kiện đạt |
-|---|---|---|---|
-| SM01 | S02–S04, F01, F03, F04, F06, F07, F10 | Hai FIFO trống 128 byte, mở O_RDWR nonblocking, seek, đọc rỗng, ghi 100, ghi riêng xyz vào FIFO 1, thử ghi 64 vào FIFO 0, đọc 80, ghi 60, đọc lại cả hai, ghi 160, poll, xả và mở lại chỉ đọc | ESPIPE, EAGAIN khi rỗng và khi thiếu chỗ cho 64, byte đúng thứ tự qua vòng, xyz riêng, ghi 128, chỉ đọc được khi đầy, EOF khi hết writer |
-| E01 | F01, F07 | Rỗng, còn writer, đọc 0 byte | 0 |
-| E02 | F05, F07 | Đầy, ghi 0 byte | 0, E10 kiểm tra dữ liệu |
-| E03 | F01, F06 | Rỗng, ghi 63, đọc lại | Đủ 63 byte đúng mẫu |
-| E04 | F01, F06 | Rỗng, ghi 64, đọc lại | Đủ 64 byte đúng mẫu |
-| E05 | F04, F06, F07, F10 | Có 65/128 byte, poll, thử ghi 64 rồi 65 nonblocking | IN và OUT, EAGAIN rồi ghi 63, E10 xác nhận nội dung |
-| E06 | F07 | Đầy, ghi 1 nonblocking | EAGAIN |
-| E07 | F10 | Rỗng, O_RDWR, poll tức thời | Chỉ POLLOUT |
-| E08 | F10 | Đầy, O_RDWR, poll tức thời | Chỉ POLLIN |
-| E09 | F09 | FIFO mới, đưa hai con trỏ tới 124, ghi lỗi 8 byte qua biên trang ở byte thứ 5, kiểm tra rỗng, ghi hợp lệ rồi đọc lỗi tương tự | Cả hai trả EFAULT, sau ghi lỗi vẫn rỗng, sau đọc lỗi đọc lại đúng 8 byte |
-| E10 | S03, F01 | FIFO 0 đầy sau E05, ghi và đọc 64 trên FIFO 1 rồi xả FIFO 0 | Hai mẫu đúng, FIFO 0 trở lại rỗng |
-| L01 | F11 | Giữ fd mở trên thiết bị 0, chạy rmmod | Báo in use và module vẫn còn |
-| L02 | S02, F11 | Đóng hết fd, gỡ và chờ udev | Không còn module, class, hai node và đăng ký trong /proc/devices |
-| L03 | S03 | Nạp mặc định, ghi đầy từng thiết bị, thử thêm 1 byte rồi đọc | 4096, EAGAIN, dữ liệu nguyên vẹn |
-| L04 | S03, F06 | Như L03 với capacity=64 | Đúng 64 byte, EAGAIN khi đầy |
-| L05 | S03 | Như L03 với capacity=127 | Đúng 127 byte, EAGAIN khi đầy |
-| L06 | Ràng buộc thiết kế | Nạp capacity=63, không thể chứa một lần ghi 64 | Tham số không hợp lệ và không còn tài nguyên |
-| D01 | C02 | Chạy fault trên bản sao, so B01 với normal | B01 lỗi ETIMEDOUT trong fault và đạt trong normal. Lỗi build hoặc timeout ngoài không tính |
-| K01 | C03 | So dmesg và taint trước và sau từng suite | Không mất phần log cũ, không Oops, BUG, WARNING mới. Kiểm tra cả after.log |
+## Các trường hợp biên
 
-Các bài E chạy theo thứ tự trong tests/edge.c trên cùng một lần nạp mới. C02 còn cần kiểm tra mã nguồn ở các điểm nhả mutex trước wait_event và kiểm tra lại sau wakeup. B01, B05 và D01 chỉ kiểm chứng các đường đã chạy.
+[edge.c](../tests/edge.c) mở hai thiết bị ở chế độ đọc ghi, có O_NONBLOCK. Dung lượng mỗi thiết bị là 128 byte. E09 chạy trước để biết vị trí đầu và cuối dữ liệu.
+
+| Mã | Cách thử | Điều kiện đạt |
+|---|---|---|
+| E09 | Ghi rồi đọc 124 byte. Ghi 8 byte với 4 byte cuối ở trang cấm truy cập. Sau đó ghi hợp lệ và thử đọc với cùng kiểu lỗi. | Cả hai lần lỗi trả EFAULT. Sau ghi lỗi FIFO rỗng. Sau đọc lỗi vẫn lấy lại đúng 8 byte. |
+| E01 | FIFO rỗng, đọc 0 byte. | Trả 0. |
+| E03 | Ghi 63 byte vào FIFO rỗng rồi đọc. | Đủ 63 byte đúng mẫu. |
+| E04 | Làm tương tự với 64 byte. | Đủ 64 byte đúng mẫu. |
+| E07 | Gọi poll khi rỗng và còn writer. | Chỉ báo POLLOUT. |
+| E05 | Ghi 65 byte để còn 63 ô. Gọi poll, thử ghi 64 rồi 65 byte. | Có cả POLLIN và POLLOUT. Ghi 64 báo EAGAIN, ghi 65 trả 63. |
+| E02 | FIFO đầy, ghi 0 byte. | Trả 0. E10 kiểm tra lại dữ liệu. |
+| E06 | FIFO đầy, ghi 1 byte. | Báo EAGAIN. |
+| E08 | Gọi poll khi đầy. | Chỉ báo POLLIN. |
+| E10 | Giữ sbpipe0 đầy, ghi và đọc 64 byte trên sbpipe1 rồi đọc sbpipe0. | Hai mẫu đều đúng. Đọc đủ 128 byte từ sbpipe0 rồi FIFO rỗng. |
+
+## Đọc và ghi
+
+**SM01** trong [smoke.c](../tests/smoke.c) bắt đầu với hai FIFO rỗng, mỗi FIFO có 128 byte. Hai file đều mở ở chế độ không chặn.
+
+1. Thử lseek và đọc khi rỗng. Kết quả lần lượt là ESPIPE và EAGAIN.
+2. Ghi 100 byte vào thiết bị 0 và xyz vào thiết bị 1. Ghi thêm 64 byte vào thiết bị 0 phải báo EAGAIN.
+3. Đọc 80 byte từ thiết bị 0 rồi ghi thêm 60 byte. Đọc lại phải được 80 byte đúng thứ tự, còn thiết bị 1 vẫn trả xyz.
+4. Thử ghi 160 byte vào thiết bị 0. Chỉ 128 byte được ghi, poll báo đọc được và không báo ghi được. Đọc lại đủ 128 byte đúng mẫu.
+5. Đóng cả hai file rồi mở lại thiết bị 0 chỉ để đọc. Khi FIFO rỗng và hết writer, read trả 0.
+
+[blocking.c](../tests/blocking.c) dùng luồng phụ cho thao tác cần chờ. Luồng chính kiểm tra trạng thái ngủ qua /proc rồi mới thực hiện bước tiếp theo.
+
+| Mã | Cách thử | Điều kiện đạt |
+|---|---|---|
+| B01 | FIFO rỗng, còn writer. Cho reader chờ rồi ghi A. | Reader nhận A. |
+| B02 | Cho reader chờ như B01 rồi gửi SIGUSR1. | read trả −1 với EINTR. |
+| B03 | Chờ POLLIN khi rỗng rồi ghi P. | poll báo POLLIN, đọc được P. |
+| B04 | Ghi đầy FIFO, cho writer chờ ghi 64 byte rồi gửi SIGUSR1. | write trả −1 với EINTR. |
+| B05 | FIFO đầy, writer chờ ghi 64 byte. Đọc 63 byte rồi đọc thêm 1 byte. | Writer vẫn chờ khi trống 63 ô và ghi đủ 64 byte sau đó. |
+| B06 | Sau B05, chờ POLLOUT rồi đọc 1 byte. | poll báo POLLOUT. Đọc tiếp được 63 byte x rồi 64 byte B. |
+| B07 | FIFO chứa abcdef. Thử ghi và đọc qua ranh giới trang nhớ bị cấm. | Cả hai trả EFAULT, đọc lại đúng abcdef. |
+| B08 | FIFO rỗng, hai writer đang mở. Cho reader chờ rồi đóng từng writer. | Reader vẫn chờ sau lần đóng đầu và trả 0 sau lần thứ hai. |
+
+## Kiểm tra đồng thời và nhật ký kernel
+
+**ST01** trong [stress.c](../tests/stress.c) dùng 4 luồng ghi và 4 luồng đọc trên sbpipe0. Sau 60 giây, các writer đóng file. Reader đọc đến EOF. Mỗi bản ghi dài 64 byte, có mã writer, số thứ tự, dấu nhận dạng và 48 byte dữ liệu để đối chiếu.
+
+Bài đạt khi tất cả luồng đều tham gia, tổng số ghi bằng số đọc và từng bản ghi đúng nội dung, xuất hiện đúng một lần. Bitmap đánh dấu số thứ tự đã nhận của từng writer để phát hiện thiếu hoặc trùng. Mutex của chương trình kiểm thử chỉ bảo vệ bitmap sau khi đọc.
+
+**K01** dùng before.log và after.log để lấy phần dmesg mới trong new.log. Nếu log cũ bị mất hoặc xuất hiện Oops, BUG hay WARNING mới thì lần chạy không đạt. Script cũng so sánh trạng thái taint trước và sau khi chạy.
+
+**D01** dùng `bash scripts/run_tests.sh fault`. B01 phải đạt trên bản chuẩn và trả ETIMEDOUT trên bản cố ý giữ mutex. Xem [cách tạo lỗi và đối chiếu](../experiments/README.md).
+
+## Đối chiếu với đề bài
+
+F01–F11 theo thứ tự các dòng trong bảng hành vi bắt buộc. C01–C03 tương ứng với ba yêu cầu về tính đúng đắn.
+
+| Mã | Yêu cầu | Ca kiểm thử |
+|---|---|---|
+| F01 | Đọc theo FIFO, loại dữ liệu đã đọc | SM01, E03, E04, B06 |
+| F02 | Rỗng và còn writer thì chờ | B01, B02, B08 |
+| F03 | Rỗng và hết writer thì EOF | SM01, B08 |
+| F04 | Ghi tối đa số byte còn chỗ | SM01, E05 |
+| F05 | Chờ khi đầy | B04, B05 |
+| F06 | Ghi tối đa 64 byte trong một lần | E03–E05, B05, ST01 |
+| F07 | O_NONBLOCK và EAGAIN | SM01, E05, E06 |
+| F08 | Nhận tín hiệu khi đang chờ | B02, B04 |
+| F09 | EFAULT, giữ nguyên FIFO | B07, E09 |
+| F10 | poll báo đọc và ghi | SM01, B03, B06, E05, E07, E08 |
+| F11 | Gỡ module và thu hồi tài nguyên | L01, L02 |
+| C01 | Mỗi byte được đọc đúng một lần | ST01, SM01 |
+| C02 | Nhả khóa trước khi chờ phía còn lại | B01, B05, D01 |
+| C03 | Không có lỗi kernel mới | K01 |
+
+Với C02, trong [sb_read và sb_write](../driver/sbpipe.c), em dùng mutex riêng từng thiết bị, nhả mutex trước khi chờ và kiểm tra lại điều kiện sau khi lấy khóa. Các ca trên kiểm tra những tình huống cụ thể, không bao quát mọi thứ tự chạy của các luồng.
