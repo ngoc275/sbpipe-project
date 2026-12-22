@@ -1,0 +1,17 @@
+# Kernel module build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+Module.symvers
+modules.order
+.tmp_versions/
+
+# User-space build artifacts
+tests/bin/
+
+# Editor temporary files
+*.swp
+*~
