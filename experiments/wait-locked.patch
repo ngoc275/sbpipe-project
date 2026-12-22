@@ -1,0 +1,28 @@
+--- a/sbpipe.c
++++ b/sbpipe.c
+@@ -77,13 +77,19 @@
+ 			mutex_unlock(&d->lock);
+ 			return 0;
+ 		}
+-		mutex_unlock(&d->lock);
+-		if (file->f_flags & O_NONBLOCK)
++		/* Experiment only: a reader waits while holding the writer's lock.
++		 * Bound this mistake to three seconds, then always release it.
++		 */
++		if (file->f_flags & O_NONBLOCK) {
++			mutex_unlock(&d->lock);
+ 			return -EAGAIN;
+-		ret = wait_event_interruptible(d->readers,
+-				READ_ONCE(d->used) || !READ_ONCE(d->nwriters));
+-		if (ret)
+-			return ret;
++		}
++		ret = wait_event_interruptible_timeout(d->readers,
++				READ_ONCE(d->used) || !READ_ONCE(d->nwriters),
++				3 * HZ);
++		mutex_unlock(&d->lock);
++		if (ret <= 0)
++			return ret ? ret : -ETIMEDOUT;
+ 	}
+ 
+ 	n = min(len, d->used);

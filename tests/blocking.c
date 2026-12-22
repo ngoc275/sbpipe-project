@@ -69,6 +69,9 @@ static void begin(enum op op)
 static void finish(ssize_t expected)
 {
     CHECK(!pthread_join(thread, NULL));
+    if (result != expected)
+        fprintf(stderr, "I/O result=%zd expected=%zd worker_errno=%d (%s)\n",
+                result, expected, err, err ? strerror(err) : "none");
     CHECK(result == expected);
     if (expected == -1) CHECK(err == EINTR);
 }
@@ -85,6 +88,7 @@ int main(void)
     rd = open(path, O_RDONLY);
     wr = open(path, O_WRONLY);
     CHECK(rd >= 0 && wr >= 0);
+    puts("RUN B01 read wakes on write");
     begin(READ1);
     CHECK(write(wr, "A", 1) == 1);
     finish(1);
