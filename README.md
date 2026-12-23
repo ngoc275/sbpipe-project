@@ -1,7 +1,5 @@
 # sbpipe – Bài tập lớn môn Lập trình điều khiển thiết bị
 
-Đỗ Thị Minh Ngọc – 23020851 – 2627I_ELT3297_2
-
 Module `sbpipe.ko` tạo hai thiết bị `/dev/sbpipe0` và `/dev/sbpipe1`. Mỗi thiết bị có một bộ đệm vòng riêng. Dữ liệu ghi vào trước sẽ được đọc ra trước. Ví dụ, nếu ghi `ABCDE` rồi đọc 2 byte thì lần đọc tiếp theo còn `CDE`.
 
 Môi trường kiểm thử là máy ảo QEMU ARM64 (`virt`) với 4 CPU ảo, chạy Ubuntu 24.04.5 LTS, kernel `6.8.0-155-generic` và GCC 13.3.0. Các lệnh bên dưới chạy trong máy ảo, từ thư mục gốc của dự án.
