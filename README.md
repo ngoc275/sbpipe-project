@@ -4,7 +4,7 @@
 
 Module `sbpipe.ko` tạo hai thiết bị `/dev/sbpipe0` và `/dev/sbpipe1`. Mỗi thiết bị có một bộ đệm vòng riêng. Dữ liệu ghi vào trước sẽ được đọc ra trước. Ví dụ, nếu ghi `ABCDE` rồi đọc 2 byte thì lần đọc tiếp theo còn `CDE`.
 
-Em dùng QEMU ARM64 (máy `virt`), Ubuntu 24.04.5 LTS, kernel `6.8.0-155-generic`, 4 CPU ảo và GCC 13.3.0. Các lệnh dưới đây chạy trong máy ảo, tại thư mục chứa file README này.
+Môi trường kiểm thử là máy ảo QEMU ARM64 (`virt`) với 4 CPU ảo, chạy Ubuntu 24.04.5 LTS, kernel `6.8.0-155-generic` và GCC 13.3.0. Các lệnh bên dưới chạy trong máy ảo, từ thư mục gốc của dự án.
 
 ## Biên dịch và chạy thử
 
@@ -22,20 +22,20 @@ echo
 sudo rmmod sbpipe
 ```
 
-Hai lần đọc lần lượt in ra `AB` và `CDE`. Khi lệnh ghi kết thúc, không còn file mở để ghi nên `cat` đọc hết dữ liệu rồi thoát.
+Lần đọc đầu trả về `AB`. Lần sau, `cat` đọc ba byte còn lại là `CDE` rồi thoát vì lệnh `printf` đã đóng thiết bị và không còn tiến trình nào mở thiết bị để ghi.
 
-Mặc định mỗi thiết bị chứa 4096 byte. Có thể đổi khi nạp, ví dụ `sudo insmod driver/sbpipe.ko capacity=128`. Dung lượng tối thiểu là 64 byte để chứa trọn một lần ghi 64 byte.
+Mỗi thiết bị có bộ đệm mặc định 4096 byte. Tham số `capacity` cho phép đặt dung lượng khi nạp module. Ví dụ, `sudo insmod driver/sbpipe.ko capacity=128` tạo hai bộ đệm, mỗi bộ đệm 128 byte. Dung lượng tối thiểu là 64 byte.
 
 ## Chạy bộ kiểm thử
 
-Máy ảo dùng tên `ldd-arm64` và có ít nhất 2 CPU. Gỡ module nếu đã nạp trước đó. Script tự biên dịch, nạp và gỡ module.
+Script yêu cầu máy ảo có tên `ldd-arm64` và ít nhất 2 CPU ảo. Nếu `sbpipe` đang được nạp, chạy `sudo rmmod sbpipe` trước khi kiểm thử. Script tự biên dịch, nạp và gỡ module.
 
 ```bash
 bash scripts/run_tests.sh normal
 echo $?
 ```
 
-Khi đạt, dòng cuối có `Suite exit=0`. Ở L01, chương trình thử gỡ module khi file vẫn mở. Ở L06, chương trình thử nạp với `capacity=63`. Cả hai thao tác đều phải bị từ chối. Bài stress chạy 60 giây với 4 luồng ghi và 4 luồng đọc.
+Nếu tất cả các ca đều đạt, dòng cuối hiển thị `Suite exit=0`. Có hai thông báo lỗi dự kiến trong quá trình chạy. Ở L01, kernel từ chối gỡ module vì thiết bị vẫn đang mở. Ở L06, module từ chối giá trị `capacity=63` vì nhỏ hơn mức tối thiểu. Phần kiểm thử đồng thời chạy trong 60 giây với 4 luồng ghi và 4 luồng đọc.
 
 Để xem bộ kiểm thử có phát hiện lỗi giữ mutex khi chờ dữ liệu hay không, chạy riêng lệnh sau.
 
@@ -44,13 +44,13 @@ bash scripts/run_tests.sh fault
 echo $?
 ```
 
-Ở lần này, B01 phải báo `worker_errno=110` và script trả mã 1. Xem cách tạo lỗi và đọc kết quả ở [thí nghiệm D01](experiments/README.md).
+Khi phát hiện đúng lỗi, ca B01 báo `worker_errno=110` và script trả về mã 1. Xem [thí nghiệm D01](experiments/README.md) để đối chiếu kết quả.
 
 ## Kết quả
 
-Mỗi lần chạy tạo một thư mục riêng trong `results/`. Đường dẫn hiện ở dòng `Logs` trên terminal. Log đầy đủ nằm trong phụ lục báo cáo. Git bỏ qua các thư mục log tạo trên máy.
+Mỗi lần chạy, script lưu nhật ký vào một thư mục riêng trong `results/` và in đường dẫn ở dòng `Logs`. Git bỏ qua các thư mục này.
 
-Ở lần chạy bản chuẩn v0.4 (`a6429e2`), driver nhận 615.937 bản ghi và trả đủ 615.937 bản ghi. Mỗi bản ghi dài 64 byte. Không phát hiện bản ghi bị mất, trùng hoặc sai nội dung. Số bản ghi có thể khác khi chạy lại.
+Trong lần kiểm thử bản v0.4 (`a6429e2`) ở chế độ `normal`, tổng số bản ghi từ 4 luồng ghi là 615.937, mỗi bản ghi dài 64 byte. Các luồng đọc nhận đủ 615.937 bản ghi. Không phát hiện bản ghi bị mất, trùng hoặc sai nội dung. Số bản ghi có thể thay đổi giữa các lần chạy.
 
 - [Mã nguồn driver](driver/sbpipe.c) và [Makefile](driver/Makefile)
 - [Script chạy kiểm thử](scripts/run_tests.sh)

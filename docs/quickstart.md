@@ -1,10 +1,10 @@
 # Chạy sbpipe trong QEMU ARM64
 
-## Chép bài từ WSL sang máy ảo
+## Chuyển mã nguồn từ WSL sang máy ảo QEMU
 
-Nếu đã có mã nguồn trong máy ảo thì bỏ qua bước này. Máy ảo của em dùng tài khoản `student`, cổng SSH 2226 và khóa SSH ở `~/.ssh/ldd_arm64`. Khi dùng máy khác, thay các thông tin này cho phù hợp.
+Có thể bỏ qua bước này nếu mã nguồn đã có trong máy ảo. Các lệnh dưới đây dùng tài khoản `student`, cổng SSH `2226` và khóa `~/.ssh/ldd_arm64`. Nếu cấu hình SSH khác, thay các giá trị tương ứng.
 
-Mở WSL ở thư mục gốc của dự án khi QEMU đang chạy.
+Sau khi QEMU khởi động, mở terminal WSL tại thư mục gốc của dự án. Ba lệnh sau lần lượt tạo thư mục đích, chuyển mã nguồn và đăng nhập vào máy ảo.
 
 ```bash
 ssh -i ~/.ssh/ldd_arm64 -p 2226 student@127.0.0.1 'mkdir -p ~/sbpipe-v04'
@@ -12,7 +12,7 @@ scp -i ~/.ssh/ldd_arm64 -P 2226 -r driver tests scripts experiments docs README.
 ssh -i ~/.ssh/ldd_arm64 -p 2226 student@127.0.0.1
 ```
 
-## Kiểm tra trong máy ảo
+## Kiểm tra môi trường trong máy ảo
 
 ```bash
 cd ~/sbpipe-v04
@@ -23,9 +23,9 @@ nproc
 ls -l /lib/modules/$(uname -r)/build/Makefile
 ```
 
-Script kiểm tra kiến trúc `aarch64`, tên máy `ldd-arm64` và ít nhất 2 CPU. Đây là cách em tránh nạp nhầm module trên máy đang làm việc. Nếu dùng máy ảo ARM64 khác, kiểm tra đúng máy thử nghiệm rồi thay tên máy trong điều kiện đầu của script cần chạy.
+Để tránh nạp nhầm module trên máy chủ, `run_tests.sh` kiểm tra kiến trúc `aarch64` và tên máy `ldd-arm64`. Script cũng yêu cầu ít nhất 2 CPU ảo. Nếu máy ảo ARM64 có tên khác, hãy xác nhận phiên SSH đang kết nối đúng máy ảo rồi cập nhật tên máy trong script tương ứng.
 
-Trên Ubuntu, nếu thiếu công cụ thì cài trong máy ảo.
+Nếu thiếu công cụ biên dịch hoặc kiểm thử, chạy các lệnh sau trong máy ảo Ubuntu.
 
 ```bash
 sudo apt update
@@ -34,22 +34,22 @@ sudo apt install build-essential linux-headers-$(uname -r) kmod udev patch pahol
 
 ## Biên dịch và kiểm thử
 
-Để thử đọc và ghi bằng tay, làm theo [README](../README.md). Để chạy bộ test, bắt đầu khi module chưa được nạp.
+Phần [README](../README.md) hướng dẫn cách đọc và ghi trực tiếp trên thiết bị. Để chạy tất cả các ca kiểm thử thông thường, cần gỡ `sbpipe` nếu module đang được nạp.
 
 ```bash
 bash scripts/run_tests.sh normal
 ```
 
-Nếu muốn thử lỗi giữ mutex, đợi lần trên kết thúc rồi chạy `bash scripts/run_tests.sh fault`. Lệnh `bash scripts/smoke.sh` chỉ chạy phần kiểm tra cơ bản.
+Sau khi chế độ `normal` kết thúc, chạy `bash scripts/run_tests.sh fault` để kiểm tra lỗi giữ mutex trong lúc chờ dữ liệu. Nếu chỉ cần kiểm tra các chức năng cơ bản, chạy `bash scripts/smoke.sh`.
 
-## Nếu script dừng khi biên dịch
+## Xử lý lỗi khi biên dịch
 
-Xem `build.log` trong thư mục mà script vừa in ra. Script dừng cả khi có cảnh báo biên dịch hoặc khi bước tạo BTF bị bỏ qua.
+Kiểm tra `build.log` theo đường dẫn ở dòng `Logs`. Ngoài lỗi biên dịch, `run_tests.sh` còn dừng khi nhật ký có dòng `warning:` hoặc `Skipping BTF`.
 
-- **Khác phiên bản GCC.** So sánh `cat /proc/version` với `gcc --version`. Máy của em dùng GCC 13.3.0, gói Ubuntu `13.3.0-6ubuntu2~24.04.1`. Makefile ưu tiên trình biên dịch trong `~/toolchains/gcc13-24.04.1/root/usr/bin` nếu có, còn lại dùng trình biên dịch mặc định. Có thể chỉ định thư mục khác bằng biến `TOOLCHAIN`.
-- **Thiếu BTF.** Kiểm tra `pahole --version` và file `/lib/modules/$(uname -r)/build/vmlinux`. Trên máy ảo của em, kernel có BTF nhưng thư mục build thiếu file này. Em dùng dữ liệu BTF của đúng kernel đang chạy cho bước tạo BTF của module.
+- **Cảnh báo về phiên bản GCC.** So sánh kết quả của `cat /proc/version` và `gcc --version`. Kernel thử nghiệm được biên dịch bằng GCC 13.3.0, gói Ubuntu `13.3.0-6ubuntu2~24.04.1`. Makefile ưu tiên `aarch64-linux-gnu-gcc-13` trong `~/toolchains/gcc13-24.04.1/root/usr/bin` nếu có. Nếu không tìm thấy, hệ thống dùng trình biên dịch mặc định. Có thể đặt biến `TOOLCHAIN` để chọn thư mục khác.
+- **Bỏ qua bước tạo BTF.** Kiểm tra `pahole --version` và tệp `/lib/modules/$(uname -r)/build/vmlinux`. Trên máy ảo thử nghiệm, thư mục biên dịch thiếu tệp này nhưng kernel đang chạy có sẵn dữ liệu BTF tại `/sys/kernel/btf/vmlinux`.
 
-Chỉ dùng lệnh sau trong máy ảo nếu gặp đúng trường hợp thiếu file trên. Lệnh không ghi đè file có sẵn.
+Trong trường hợp trên, chạy đoạn lệnh sau trong máy ảo để sao chép dữ liệu BTF. Lệnh giữ nguyên tệp đích nếu tệp đã tồn tại.
 
 ```bash
 dst="/lib/modules/$(uname -r)/build/vmlinux"
@@ -58,4 +58,4 @@ if [ -r /sys/kernel/btf/vmlinux ] && [ ! -e "$dst" ]; then
 fi
 ```
 
-File sao chép chỉ chứa dữ liệu BTF, không phải ảnh kernel đầy đủ để gỡ lỗi.
+Bản sao chỉ chứa dữ liệu BTF. Để gỡ lỗi bằng ảnh kernel đầy đủ, cần có tệp `vmlinux` tương ứng.
